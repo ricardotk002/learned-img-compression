@@ -1,0 +1,5 @@
+26-12-14 16:03:27.063 - INFO: Train epoch 0: [    0/800 (0%)] Loss: 2.3342 | MSE loss: 0.0003 | Bpp loss: 1.28 | Aux loss: 20.54
+26-12-14 16:05:52.037 - INFO: Train epoch 1: [    0/800 (0%)] Loss: 1.6772 | MSE loss: 0.0002 | Bpp loss: 1.04 | Aux loss: 20.54
+26-12-14 16:08:13.168 - INFO: Train epoch 2: [    0/800 (0%)] Loss: 1.8755 | MSE loss: 0.0002 | Bpp loss: 1.10 | Aux loss: 20.54
+26-12-14 16:10:36.014 - INFO: Train epoch 3: [    0/800 (0%)] Loss: 1.7128 | MSE loss: 0.0002 | Bpp loss: 1.04 | Aux loss: 20.54
+26-12-14 16:12:57.351 - INFO: Train epoch 4: [    0/800 (0%)] Loss: 1.4261 | MSE loss: 0.0002 | Bpp loss: 0.85 | Aux loss: 20.54

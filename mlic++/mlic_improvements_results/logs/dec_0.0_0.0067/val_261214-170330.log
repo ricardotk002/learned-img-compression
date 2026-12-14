@@ -1,0 +1,5 @@
+26-12-14 17:06:11.458 - INFO: Test epoch 0: Average losses: Loss: 0.6576 | MSE loss: 0.000755 | Bpp loss: 0.3287 | Aux loss: 316.44 | PSNR: 31.806458 | MS-SSIM: 0.973932
+26-12-14 17:08:44.470 - INFO: Test epoch 1: Average losses: Loss: 0.6586 | MSE loss: 0.000757 | Bpp loss: 0.3287 | Aux loss: 316.44 | PSNR: 31.758778 | MS-SSIM: 0.973993
+26-12-14 17:11:16.113 - INFO: Test epoch 2: Average losses: Loss: 0.6589 | MSE loss: 0.000758 | Bpp loss: 0.3287 | Aux loss: 316.44 | PSNR: 31.787301 | MS-SSIM: 0.973850
+26-12-14 17:13:46.899 - INFO: Test epoch 3: Average losses: Loss: 0.6613 | MSE loss: 0.000763 | Bpp loss: 0.3287 | Aux loss: 316.44 | PSNR: 31.784366 | MS-SSIM: 0.973888
+26-12-14 17:16:18.184 - INFO: Test epoch 4: Average losses: Loss: 0.6599 | MSE loss: 0.000760 | Bpp loss: 0.3287 | Aux loss: 316.44 | PSNR: 31.780714 | MS-SSIM: 0.973839

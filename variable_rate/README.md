@@ -18,19 +18,188 @@ Run from the repository root with Python 3.12:
 python -m pip install -r requirements.txt
 ```
 
-Exact pilot package versions and optional test/notebook dependencies:
+Exact core package versions and optional test/notebook dependencies:
 
 ```text
 python -m pip install -r variable_rate/requirements-repro.txt
 python -m pip install -r balle2018/requirements-dev.txt
 ```
 
-The pilots originally used Python 3.11; Python 3.12 checks preserve the trained
-models' file decoding and scores. All CLI outputs stay inside `variable_rate/`:
+The pilots and final M4 experiments used Python 3.11. The shared checkout was
+checked on Python 3.12. Method-local outputs stay inside `variable_rate/`:
 `data/` contains manifests/prepared inputs, `runs/` checkpoints/logs, `results/`
 evaluation files/figures/reports, and `.cache/` temporary library/test files.
-These artifacts are Git-ignored. Configurations, tests, source, and the analysis
-notebook are tracked. No background pilot launcher or smoke runner is needed.
+These artifacts are Git-ignored. Configurations, tests, source and notebooks
+are tracked. The joint queue stores the four fixed runs in `balle2018/runs/final/`
+and reads shared images and manifests from `balle2018/data/`.
+
+## Final M4 experiments
+
+The completed study comprises **19 runs and continuations, 700,000 optimizer
+updates**, excluding the two pilots. Training used Apple M4/MPS. Actual file
+coding, decoding, JPEG/JP2 and target searches used the CPU on the same Mac.
+All models use N=128/M=192, batch 2 and random 256×256 training crops. The
+seed-42 DIV2K split (760 train, 40 held-out 512×512 center crops) stays fixed
+across training seeds. No test images participate in checkpoint selection.
+
+### Original models
+
+The [queue](experiments/run_final_experiments.py) trains seven models for
+50,000 updates each. All start at Δ=1. At update 25,001 the main learning
+rate restarts at 1e−4. Mixed runs switch to log-uniform Δ in [0.5, 2] and
+reset validation best because their validation objective changes. Fixed-Δ
+runs retain their previous best. Validation runs every 1,000 updates.
+
+| Configuration | Quality conditioning | Second stage | Primary settings/image |
+| --- | --- | --- | ---: |
+| [Variable](configs/final/variable.json) | Four λ values | Mixed Δ | 20 |
+| [Conditioning only](configs/final/conditioning-only.json) | Four λ values | Δ=1 | 4 |
+| [Quantization only](configs/final/quantization-only.json) | None, λ=0.0067 | Mixed Δ | 5 |
+| [Fixed family](../balle2018/configs/final.json) | Four independent models | Δ=1 | 4 |
+
+The primary test sweep verified all **4,092 saved files** (33 settings × 124
+images) against deterministic inference with zero maximum reconstruction
+difference. The equal-control ablation also evaluates the conditioning-only
+and fixed λ=0.0067 checkpoints at Δ ∈ {0.5, 0.75, 1, 1.5, 2}. It tests the
+effect of training with mixed steps while holding inference controls constant.
+
+### Improvements and replication
+
+Each same-seed branch restores the exact 25k weights, Adam states and crop RNG.
+Per-step quality draws are paired. Anchoring uses a separate random stream to
+force Δ=1 with probability 0.5; non-anchor steps preserve the mixed draw.
+Cosine decay reduces the main LR from 1e−4 to 1e−5 over the second 25k updates.
+The seed-42 branches cover both sampling policies with plateau and cosine LR.
+Seeds 123 and 456 repeat the original, mixed + cosine and anchored + cosine
+schedules from independent initializations. Selection uses the mean validation
+loss over four qualities × Δ ∈ {0.5, 1, 2} for these second stages.
+
+| PSNR BD-rate contrast, test vs reference | Kodak | Tecnick |
+| --- | ---: | ---: |
+| Mixed + cosine vs original, mean ± SD | −6.80% ± 0.53 pp | −13.04% ± 1.89 pp |
+| Anchored + cosine vs original, mean ± SD | −7.05% ± 0.53 pp | −12.21% ± 2.01 pp |
+| Anchored + cosine vs mixed + cosine, mean ± SD | −0.76% ± 0.16 pp | +0.27% ± 0.46 pp |
+| Anchored + cosine vs fixed-Δ cosine, seed 42 | +0.58% | −0.64% |
+| Curriculum vs mixed + cosine, seed 42 | −0.24% | +1.46% |
+| 75k extension vs 50k anchored + cosine, seed 42 | −2.94% | −2.28% |
+
+Negative values mean fewer bits. Cosine decay helped on every seed and dataset.
+The seed-42 Δ=1 cosine control remained competitive under identical inference
+controls. Gradually widening the Δ range did not consistently help. The 75k
+run starts at the **50k endpoint**, decays LR from 1e−5 to 1e−6 and selects
+only among extension validations. It has an additional 25k updates.
+
+`paired.csv` integrates log rate vs PSNR with PCHIP, using each pair's
+overlap and at least four nondominated points per curve. Its 95% intervals
+use 1,000 paired image resamples. `seed-summary.csv` instead reports mean
+and sample SD of paired BD-rate differences over three seeds. `common-fixed.csv`
+uses one interval per dataset for three seed-42 schedules and the fixed family.
+On those intervals, anchoring + cosine reduces the original gap to the fixed
+family from +10.81% to +2.79% on Kodak and +21.30% to +1.12% on Tecnick.
+Parameter storage falls from 81.21 MB to 20.36 MB (74.93%).
+
+### Matched sizes and rate control
+
+The primary checkpoint is `variable_rate/runs/improvements/anchored-cosine/best.pt`
+(seed 42, validation-selected update 49,000 of 50,000). The original variable
+model selected update 48,000. At each fixed λ=0.0067 file's byte target, both
+conditional encoders use q=2 and choose Δ by bytes alone. The primary model's
+PSNR gain over the original was **0.342 dB** on Kodak (95% CI 0.299–0.393)
+and **0.663 dB** on Tecnick (0.599–0.735), winning on all 124 images. Intervals
+use 10,000 paired image resamples. See the [JPEG and JPEG2000 comparison](../README.md#matched-file-sizes).
+
+The [controller](calibration.py) ranks quality levels using 800 validation
+measurements. It probes endpoints, refines the first bracketing interval
+for eight steps and checks the winner against a fresh uncached encode.
+The [cache](search_cache.py) reuses transforms within a quality level.
+Targets are 0.15, 0.20, 0.25, 0.30, 0.40, 0.50 and 0.60 bpp.
+
+| Primary checkpoint | Within 1%, all requests | Within 1%, bracketed requests | Mean probes, calibrated / refined |
+| --- | ---: | ---: | ---: |
+| Kodak | 95.24% | 100.00% | 10.24 / 58.24 |
+| Tecnick | 81.57% | 97.09% | 9.86 / 55.69 |
+
+The calibrated controller used about 82% fewer serialized candidates than
+refined search. Bracketed requests are those within the tested range.
+
+### Inspect completed results
+
+Run from the repository root. The [comparison notebook](notebooks/final_comparison.ipynb)
+reads the joint reports, matched results and replication tables. With a complete
+local artifact set, inspect status or regenerate analyses and print exports:
+
+```text
+python -m variable_rate.experiments.run_final_experiments --status
+python -m variable_rate.experiments.run_replications --status
+python -m variable_rate.experiments.analyze_replications
+python -m variable_rate.figures
+```
+
+| Under `variable_rate/` | Contents |
+| --- | --- |
+| `runs/{final,improvements,replications}/` | Plans, checkpoints, logs and coding receipts |
+| `results/final/{kodak,tecnick}/` | `REPORT.md`, individual files, learned and classical sweeps, matched anchors and target searches |
+| `results/delta-ablation/`, `results/improvements/` | Equal-control ablations and paired seed-42 continuations |
+| `results/replications/primary/` | Recalibration, matched comparisons and controller results |
+| `results/replications/analysis/` | `paired.csv`, `common-fixed.csv`, `seed-summary.csv`, `coverage.csv`, `operating-points.csv`, `controllers.csv` |
+| `results/figures/` | Caption/source catalogue, `overview.jpg`, `all-figures.pdf`, individual PDF/SVG/400-dpi PNG files and `report-figures.zip` |
+
+The full export has 49 figures including the four architecture/experiment
+diagrams. The pilot comparison and cache timing panels require their respective
+local inputs. Use `--output variable_rate/results/figures-review` for a separate
+export. The original archive retains immutable plans, checkpoints and measurement
+rows; readers resolve historical image and checkpoint references locally.
+New queues use repository-relative paths and bind to their own verified parents.
+
+### Reproduce from a clean checkout
+
+Run these stages on the M4 with the pinned environment above. The queue uses
+macOS process locks and `caffeinate`. Use a clean checkout for new training:
+the migrated historical plans are bound to the original source hashes. The
+final experiments share the baseline manifests, including the fixed split.
+
+```text
+python -m balle2018.prepare_data --download
+python -m balle2018.prepare_tecnick
+python -m variable_rate.experiments.run_final_experiments --check
+```
+
+For a short end-to-end check, run `python -m variable_rate.experiments.run_final_experiments --smoke`
+and pass its printed directory to `python -m variable_rate.experiments.evaluate_final --smoke-dir PATH`.
+The synthetic queue uses its own temporary run directory.
+
+For the full study run these commands in order. The first stages run in the
+foreground. Launch both replication workers after the improvements finish:
+
+```text
+python -m variable_rate.experiments.run_final_experiments
+python -m variable_rate.experiments.evaluate_final
+python -m variable_rate.experiments.evaluate_delta validation kodak tecnick
+python -m variable_rate.experiments.analyze_delta validation kodak tecnick
+python -m variable_rate.experiments.match_delta kodak
+python -m variable_rate.experiments.match_delta tecnick
+python -m variable_rate.experiments.benchmark_search_cache
+python -m variable_rate.experiments.run_improvements
+python -m variable_rate.experiments.evaluate_improvements
+python -m variable_rate.experiments.run_replications --background
+```
+
+Once `variable_rate/runs/replications/plan.json` exists, start the CPU worker:
+
+```text
+python -m variable_rate.experiments.evaluate_replications --background
+python -m variable_rate.experiments.run_replications --status
+```
+
+The replication plan reserves the final 90 minutes of its 24-hour budget for
+evaluation and reporting. Extension and curriculum are admitted only if time
+permits. `ready.json` identifies verified training outputs; `completed.json`
+identifies finished sweeps. The original study completed both optional runs.
+For the initial training and evaluation queues use `--stop` on the corresponding
+module; `run_replications --stop` requests both replication workers to pause.
+Wait for inactive status, then relaunch with `--background`, training first.
+Recovery verifies plans, manifests and parent identities, retains the replication
+deadline, and resumes from the last saved update or completed evaluation unit.
 
 ## Dataset preparation
 
@@ -107,8 +276,9 @@ python -m variable_rate.train --config variable_rate/configs/conditioning-only.j
 python -m variable_rate.train --config variable_rate/configs/quantization-only.json
 ```
 
-These ablations have not been run as real-data experiments. The quantization-only
-model has one lambda and no quality-conditioning modules.
+These are general training templates. The completed 50k ablations use the
+[final configurations](configs/final/). The quantization-only model has one
+lambda and no quality-conditioning modules.
 
 ## Compression and evaluation
 
@@ -137,8 +307,8 @@ This differs from the root README's cropped-luma Ballé 2017/ELIC table.
 Reports include raw operating points and their nondominated RD frontier, control
 sweeps, monotonicity diagnostics, and coarse grid target-rate errors. `--compare`
 requires the same evaluation manifest hash. Optional `--anchor baseline` computes
-PSNR BD-rate only if both curves have at least four nondominated points; it cannot
-be used with the single current baseline point.
+PSNR BD-rate only if both curves have at least four nondominated points. The
+single pilot point is insufficient; the final fixed family provides four.
 
 Refined actual-file-rate search and diagnostics are also available:
 

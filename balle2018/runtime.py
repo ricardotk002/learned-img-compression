@@ -35,14 +35,29 @@ def input_path(value, kind="baseline"):
 
 
 def checkpoint_input_path(value, kind, config):
-    """Resolve the original pilot's data/... metadata without changing its bytes."""
+    """Resolve original data/... metadata without changing checkpoint bytes."""
     path = Path(value)
     if path.is_absolute():
         return path
     legacy_output = "runs/baseline-div2k-pilot" if kind == "baseline" else "runs/variable-div2k-pilot"
     if config.get("output") == legacy_output and path.parts and path.parts[0] == "data":
         return ROOT / method_name(kind) / path
+    if path.parts[:2] == ("data", "manifests"):
+        return ROOT / "balle2018" / path
     return ROOT / path
+
+
+def recorded_path(value):
+    """Resolve a path from the archived standalone measurements or a new repo-relative row."""
+    path = Path(value)
+    if path.is_absolute() and "ImageCompression" in path.parts:
+        suffix = path.parts[path.parts.index("ImageCompression") + 1:]
+        if suffix[:1] == ("data",):
+            return ROOT.joinpath("balle2018", *suffix)
+        if suffix[:2] == ("runs", "final") and len(suffix) >= 3:
+            method = "balle2018" if suffix[2].startswith("baseline-lambda") else "variable_rate"
+            return ROOT.joinpath(method, *suffix)
+    return input_path(path)
 
 
 def output_path(value, kind, default):

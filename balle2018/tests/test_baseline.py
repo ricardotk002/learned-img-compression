@@ -74,7 +74,8 @@ def test_actual_evaluation_and_independent_verification(tmp_path):
     path = tmp_path / "model.pt"
     save_model(path, model)
     point = evaluate([path], tmp_path / "data/test.json", tmp_path / "eval",
-                     save_recon=True, save_bitstreams=True, threads=2)[0]
+                     save_recon=True, save_bitstreams=True, verify_saved=True, threads=2)[0]
+    assert point["verification_max_error"] <= 1e-6
     assert point["file_bpp"] == pytest.approx(point["payload_bpp"] + point["header_bpp"])
     assert point["payload_bpp"] == pytest.approx(point["y_bpp"] + point["z_bpp"])
     assert 0 <= point["ms_ssim"] <= 1
@@ -123,7 +124,7 @@ def test_bd_rate_known_savings_without_extrapolation():
 def test_configs_and_method_local_output_paths():
     assert input_path("data/train.txt") == ROOT / "data/train.txt"
     for method in ("balle2018", "variable_rate"):
-        for path in (ROOT / method / "configs").glob("*.json"):
+        for path in (ROOT / method / "configs").rglob("*.json"):
             check_config(json.loads(path.read_text()))
     assert output_path(None, "baseline", "results/test").is_relative_to(ROOT / "balle2018")
     with pytest.raises(ValueError, match="inside balle2018"):

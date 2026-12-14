@@ -8,7 +8,7 @@ PyTorch implementations of Ballé 2017, the Ballé 2018 scale hyperprior, condit
 python -m pip install -r requirements.txt
 ```
 
-Training and evaluation commands are available for [Ballé 2017](balle2017/README.md), [Ballé 2018](balle2018/README.md), [variable rate](variable_rate/README.md), and [ELIC](elic/README.md). The new hyperprior methods use Python 3.12 with PyTorch 2.6, torchvision 0.21, and CompressAI 1.2.8; exact pilot package versions and optional test/notebook dependencies are documented in their method directories. All generated data, checkpoints, logs, and results for these methods stay in their respective method-local, Git-ignored directories.
+Training and evaluation commands are available for [Ballé 2017](balle2017/README.md), [Ballé 2018](balle2018/README.md), [variable rate](variable_rate/README.md), and [ELIC](elic/README.md). The hyperprior methods use PyTorch 2.6, torchvision 0.21, and CompressAI 1.2.8. The original M4 experiments used Python 3.11; the repository was checked on Python 3.12. Exact core package versions and optional test/notebook dependencies are documented in the method directories. Datasets, weights, logs and generated results stay in method-local, Git-ignored directories.
 
 ## Kodak results
 
@@ -44,21 +44,36 @@ All three checkpoints trailed their matched-size JPEG and JPEG2000 baselines on 
 
 The official weights reproduce the published PSNR BD-rate of −15.14% versus VTM. The 40-epoch run trailed the official λ = 0.0483 checkpoint by 10.1 dB at a higher rate.
 
-## Scale-hyperprior and variable-rate pilots
+## Scale hyperprior and conditional variable rate
 
-These experiments use **full-image RGB** PSNR and MS-SSIM on all 24 Kodak images, without the edge crop used in the Ballé 2017/ELIC table. Bitrates include file headers and both entropy streams. Both models trained from scratch on the same 760/40 DIV2K split for approximately 90 minutes on an Apple M4 GPU.
+One conditioned model uses **20.36 MB of parameters vs 81.21 MB** for four independent fixed-rate models (74.93% less). Each model trained from scratch for 50,000 updates on the same 760/40 DIV2K split on Apple M4. The fixed family therefore received four times the total updates of one conditioned model. Validation selected the weights; CPU/rANS files include the header and both entropy streams.
 
-| Model / control | Actual bpp ↓ | RGB PSNR (dB) ↑ | RGB MS-SSIM ↑ |
-| --- | ---: | ---: | ---: |
-| **Ballé 2018 scale hyperprior**, λ=0.0067 | 0.41388 | 28.874 | 0.95314 |
-| **Variable rate**, quality 0, Δ=1 | 0.23584 | 26.739 | 0.92576 |
-| Variable rate, quality 1, Δ=1 | 0.30250 | 27.572 | 0.93958 |
-| Variable rate, quality 2, Δ=1 | 0.35861 | 27.933 | 0.94711 |
-| Variable rate, quality 3, Δ=1 | 0.39694 | 28.172 | 0.95074 |
+### Matched file sizes
 
-One variable-rate checkpoint supports 20 tested quality/quantization settings spanning 0.11852–0.66696 bpp. All 480 saved files independently matched deterministic inference, with no observed rate reversals across the tested controls. The fixed-rate pilot remains more PSNR-efficient near 0.4 bpp. Equal wall-clock time shared across four objectives is not equal training per operating point, and these short pilots are not converged paper reproductions. Only one fixed-rate hyperprior point exists, so a baseline-family BD-rate is not available.
+For each image, the fixed λ=0.0067 model set the byte target. The conditional encoders held quality at 2 and searched Δ; JPEG and JPEG2000 were tuned separately. These are mean **full-image RGB** scores over Kodak (24) and Tecnick (100). The cropped-luma table above uses a different protocol.
 
-The [baseline notebook](balle2018/notebooks/baseline_analysis.ipynb) and [variable-rate notebook](variable_rate/notebooks/variable_rate_analysis.ipynb) read local artifacts. Trained weights, datasets, generated images, and full evaluation outputs are not stored in Git.
+| Method | Kodak bpp | PSNR (dB) | MS-SSIM | Tecnick bpp | PSNR (dB) | MS-SSIM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Ballé 2018](balle2018/README.md), fixed | 0.40899 | 29.515 | 0.95594 | 0.31275 | 31.299 | 0.96549 |
+| Original variable | 0.40898 | 28.972 | 0.95553 | 0.31274 | 30.694 | 0.96344 |
+| [Anchored + cosine](variable_rate/README.md), 50k budget | 0.40897 | 29.314 | 0.95793 | 0.31275 | 31.357 | 0.96653 |
+| JPEG | 0.40954 | 28.671 | 0.93824 | 0.31256 | 29.703 | 0.94259 |
+| JPEG2000 | 0.40951 | 30.957 | 0.95598 | 0.31267 | 32.677 | 0.96789 |
+
+The improved model gained **0.342 dB on Kodak and 0.663 dB on Tecnick** over the original variable model, with higher PSNR on all 124 images. It beat JPEG on average and trailed JPEG2000 in PSNR. The fixed model led it by 0.201 dB on Kodak and trailed it by 0.058 dB on Tecnick.
+
+### Rate–distortion curves
+
+Mean PSNR BD-rate change vs the original variable schedule, with sample SD over three paired seeds (42, 123, 456). Negative means fewer bits at equivalent quality over the overlapping PSNR range.
+
+| Second-stage training | Kodak | Tecnick |
+| --- | ---: | ---: |
+| Mixed Δ + cosine decay | −6.80% ± 0.53 pp | −13.04% ± 1.89 pp |
+| 50% Δ=1 anchoring + cosine decay | −7.05% ± 0.53 pp | −12.21% ± 2.01 pp |
+
+Cosine decay improved both datasets on every seed. The additional benefit of anchoring depended on the dataset. Against the four fixed models over a common interval per dataset, the seed-42 anchored + cosine model used 2.79% more bits on Kodak and 1.12% more on Tecnick.
+
+See the [fixed-rate results](balle2018/README.md#final-fixed-rate-results), [experiments and reproduction commands](variable_rate/README.md#final-m4-experiments), and [comparison notebook](variable_rate/notebooks/final_comparison.ipynb). The method READMEs also report the earlier 90-minute pilots. Notebooks read local artifacts.
 
 ## Published comparisons
 

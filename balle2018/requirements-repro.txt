@@ -1,5 +1,5 @@
-# Exact package versions used by the local hyperprior/variable-rate pilots.
-# Python 3.11 was used for training; Python 3.12 is checked during migration.
+# Core packages for the hyperprior pilots and final M4 experiments.
+# Python 3.11 was used for training; the shared checkout was checked on 3.12.
 -r ../requirements.txt
 torch==2.6.0
 numpy==1.26.4

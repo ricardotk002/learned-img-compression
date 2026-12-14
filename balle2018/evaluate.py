@@ -14,7 +14,7 @@ from .data import pad_image, read_image, read_manifest, save_image
 from .metrics import image_metrics
 from .runtime import (
     checkpoint_input_path, configure_cache, environment, input_path, output_path,
-    portable_path, sha256, write_json,
+    portable_path, recorded_path, sha256, write_json,
 )
 
 
@@ -25,11 +25,14 @@ def mean_defined(records, key):
 
 @torch.no_grad()
 def evaluate(checkpoints, manifest, output, qualities=None, deltas=(1.0,), labels=None,
-             save_recon=False, save_bitstreams=False, repeats=1, threads=4, expected_type=None):
+             save_recon=False, save_bitstreams=False, repeats=1, threads=4, expected_type=None,
+             verify_saved=False):
     if repeats < 1 or threads < 1 or not deltas or len(set(deltas)) != len(deltas):
         raise ValueError("repeats/threads must be positive; deltas must be nonempty and unique")
     if labels is not None and len(labels) != len(checkpoints):
         raise ValueError("Supply one label per checkpoint")
+    if verify_saved and not save_bitstreams:
+        raise ValueError("Saved-file verification requires --save-bitstreams")
     torch.set_num_threads(threads)
     manifest = input_path(manifest, expected_type or "baseline")
     files = read_manifest(manifest)
@@ -43,6 +46,7 @@ def evaluate(checkpoints, manifest, output, qualities=None, deltas=(1.0,), label
         if expected_type is not None and kind != expected_type:
             raise ValueError("Checkpoint belongs to the other method")
         configure_cache(kind)
+        verifier = Codec(checkpoint) if verify_saved else None
         config = codec.checkpoint["config"]
         for split in ("train_manifest", "val_manifest"):
             if split not in config:
@@ -96,9 +100,15 @@ def evaluate(checkpoints, manifest, output, qualities=None, deltas=(1.0,), label
                 folder = output / identifier / f"q{quality}-d{delta:g}"
                 if save_recon:
                     save_image(reconstruction, folder / f"{stem}.png")
+                    record["reconstruction"] = str((folder / f"{stem}.png").relative_to(output))
                 if save_bitstreams:
                     folder.mkdir(parents=True, exist_ok=True)
-                    (folder / f"{stem}.lic").write_bytes(blob)
+                    stream = folder / f"{stem}.lic"
+                    stream.write_bytes(blob)
+                    if verifier:
+                        decoded, _ = verifier.decode(stream.read_bytes())
+                        torch.testing.assert_close(decoded, expected, rtol=0, atol=1e-6)
+                        record["verification_max_error"] = (decoded - expected).abs().max().item()
                 records.append(record)
                 rows.append(record)
             point = {key: records[0][key] for key in (
@@ -107,6 +117,8 @@ def evaluate(checkpoints, manifest, output, qualities=None, deltas=(1.0,), label
             average_keys = ("file_bpp", "payload_bpp", "y_bpp", "z_bpp", "header_bpp",
                             "estimated_bpp", "mse", "psnr", "ms_ssim", "encode_seconds", "decode_seconds")
             point.update({key: mean_defined(records, key) for key in average_keys})
+            if verify_saved:
+                point["verification_max_error"] = max(r["verification_max_error"] for r in records)
             point.update({"images": len(records), "training_step": codec.checkpoint.get("step"),
                           "phase": codec.checkpoint.get("phase"),
                           "pixel_weighted_file_bpp": sum(row["file_bytes"] for row in records) * 8 /
@@ -143,7 +155,7 @@ def verify_files(directory, threads=4, expected_type=None):
     maximum_error, maximum_mse_error, maximum_psnr_error = 0.0, 0.0, 0.0
     hashes = []
     for checkpoint, group in frame.groupby("checkpoint", sort=False):
-        codec = Codec(input_path(checkpoint, expected_type or "baseline"))
+        codec = Codec(recorded_path(checkpoint))
         if expected_type and codec.model.model_config["type"] != expected_type:
             raise ValueError("Checkpoint belongs to the other method")
         hashes.append(codec.checkpoint_hash)
@@ -154,7 +166,7 @@ def verify_files(directory, threads=4, expected_type=None):
             if len(folders) != 1:
                 raise ValueError(f"Expected one saved-stream directory for q={quality}, delta={delta}")
             for index, row in enumerate(setting.itertuples()):
-                original = read_image(input_path(row.image)).unsqueeze(0)
+                original = read_image(recorded_path(row.image)).unsqueeze(0)
                 stream = folders[0] / f"{index:04d}-{Path(row.image).stem}.lic"
                 decoded, _ = codec.decode(stream.read_bytes())
                 expected = codec.model(pad_image(original), int(quality), float(delta))["x_hat"]
@@ -189,6 +201,8 @@ def main(expected_type="baseline"):
     parser.add_argument("--save-recon", action="store_true")
     parser.add_argument("--save-bitstreams", action="store_true")
     parser.add_argument("--verify-files", action="store_true")
+    parser.add_argument("--verify-saved", action="store_true",
+                        help="Reopen each new saved file using an independent decoder")
     parser.add_argument("--timing-repeats", type=int, default=1)
     parser.add_argument("--threads", type=int, default=4)
     args = parser.parse_args()
@@ -201,7 +215,7 @@ def main(expected_type="baseline"):
             parser.error("Evaluation requires --checkpoints and --manifest")
         evaluate(args.checkpoints, args.manifest, target, args.qualities, args.deltas,
                  args.labels, args.save_recon, args.save_bitstreams, args.timing_repeats,
-                 args.threads, expected_type)
+                 args.threads, expected_type, verify_saved=args.verify_saved)
 
 
 if __name__ == "__main__":

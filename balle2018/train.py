@@ -72,7 +72,7 @@ def check_config(config):
                 "num_threads", "crop_size", "batch_size", "steps", "learning_rate",
                 "aux_learning_rate", "clip_max_norm", "log_every", "validate_every", "save_every",
                 "lr_patience", "lr_factor", "mixed_start_step", "delta_range", "validation_deltas"}
-    optional = {"mixed_start_seconds"}
+    optional = {"mixed_start_seconds", "lr_restart_step", "control_seed"}
     if required - set(config) or set(config) - required - optional:
         raise ValueError(f"Config keys differ: missing={required - set(config)}, "
                          f"unknown={set(config) - required - optional}")
@@ -110,6 +110,10 @@ def check_config(config):
     if start is not None and (not isinstance(start, int) or start < 0):
         raise ValueError("mixed_start_step must be null or a nonnegative integer")
     seconds = config.get("mixed_start_seconds")
+    restart = config.get("lr_restart_step")
+    if restart is not None and (not isinstance(restart, int) or restart < 1
+                                or start is not None or seconds is not None):
+        raise ValueError("lr_restart_step requires a positive fixed-quantization boundary")
     if seconds is not None:
         if not math.isfinite(seconds) or seconds < 0:
             raise ValueError("mixed_start_seconds must be finite and nonnegative")
@@ -129,7 +133,8 @@ def phase_at(config, step, elapsed_seconds=0):
     return "mixed" if start is not None and step > start else "fixed"
 
 
-def run(config, resume=None, max_seconds=None, on_validation=None):
+def run(config, resume=None, max_seconds=None, on_validation=None, *, on_log=None,
+        should_stop=None, save_initial=False):
     check_config(config)
     if max_seconds is not None and (not math.isfinite(max_seconds) or max_seconds <= 0):
         raise ValueError("max_seconds must be finite and positive")
@@ -164,11 +169,9 @@ def run(config, resume=None, max_seconds=None, on_validation=None):
         # Dataset paths may move; their byte-identical manifests remain mandatory.
         mutable = {"steps", "output", "device", "num_threads", "log_every", "save_every",
                    "train_manifest", "val_manifest"}
-        for key in config.keys() - mutable:
-            if config[key] != checkpoint["config"].get(key):
+        for key in (config.keys() | checkpoint["config"].keys()) - mutable:
+            if config.get(key) != checkpoint["config"].get(key):
                 raise ValueError(f"Resume config changed {key}; start a new experiment instead")
-        if config.get("mixed_start_seconds") != checkpoint["config"].get("mixed_start_seconds"):
-            raise ValueError("Resume cannot change the timed phase schedule")
         if identities != checkpoint["manifest_hashes"]:
             raise ValueError("Dataset manifests changed since the checkpoint")
         model.load_state_dict(checkpoint["model"])
@@ -214,23 +217,31 @@ def run(config, resume=None, max_seconds=None, on_validation=None):
                 "quality_updates": quality_steps, "phase_updates": phase_steps}
 
     try:
+        if save_initial and not resume:
+            save_checkpoint(output / "latest.pt", state())
         while step < config["steps"]:
             next_step = step + 1
             next_phase = phase_at(config, next_step, total_elapsed())
-            if next_phase != phase:
+            changing_phase = next_phase != phase
+            if changing_phase:
                 save_checkpoint(output / "stage1.pt", state())
                 transitions.append({"step": next_step, "elapsed_seconds": total_elapsed(),
                                     "from": phase, "to": next_phase})
                 phase, best = next_phase, math.inf
+            # Fixed controls restart LR at the same boundary but keep their validation best.
+            if changing_phase or step == config.get("lr_restart_step"):
                 for group in optimizer.param_groups:
                     group["lr"] = config["learning_rate"]
                 scheduler = scheduler_factory()
-                print(f"Step {next_step}: mixed-step training; reset LR and validation best", flush=True)
-            quality = random.randrange(model.levels)
+                print(f"Step {next_step}: {phase} phase; restart LR", flush=True)
+            # Isolate control draws from crop sampling; pilots retain the original RNG stream.
+            controls = (random.Random(f"{config['control_seed']}:{next_step}")
+                        if "control_seed" in config else random)
+            quality = controls.randrange(model.levels)
             delta = 1.0
             if phase == "mixed":
                 lo, hi = config["delta_range"]
-                delta = 2 ** random.uniform(math.log2(lo), math.log2(hi))
+                delta = 2 ** controls.uniform(math.log2(lo), math.log2(hi))
             batch = torch.stack([dataset[random.randrange(len(dataset))]
                                  for _ in range(config["batch_size"])]).to(device)
             metrics = training_step(model, batch, quality, delta, config["lambdas"][quality],
@@ -238,6 +249,8 @@ def run(config, resume=None, max_seconds=None, on_validation=None):
             step = next_step
             quality_steps[quality] += 1
             phase_steps[phase] += 1
+            if should_stop is not None and should_stop():
+                stop = True
             if max_seconds is not None and time.perf_counter() - started >= max_seconds:
                 stop = True
             if step % config["log_every"] == 0 or step == 1 or stop:
@@ -249,9 +262,15 @@ def run(config, resume=None, max_seconds=None, on_validation=None):
                 with (output / "train.jsonl").open("a", encoding="utf-8") as file:
                     file.write(json.dumps(record) + "\n")
                 print(json.dumps(record), flush=True)
-            if step % config["validate_every"] == 0 or step == config["steps"] or stop:
+                if on_log is not None:
+                    on_log(record)
+            # Pausing a queue must not add an extra scheduler step on resume.
+            if (step % config["validate_every"] == 0 or step == config["steps"]
+                    or (stop and should_stop is None)):
                 deltas = config["validation_deltas"] if phase == "mixed" else [1.0]
                 score, records = validate(model, val_files, config["lambdas"], deltas, device)
+                if not math.isfinite(score):
+                    raise FloatingPointError(f"Non-finite validation loss at step {step}")
                 scheduler.step(score)
                 record = {"step": step, "phase": phase, "loss": score, "operating_points": records}
                 with (output / "validation.jsonl").open("a", encoding="utf-8") as file:

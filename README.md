@@ -10,9 +10,13 @@ python -m pip install -r requirements.txt
 
 Training and evaluation commands are available for [Ballé 2017](balle2017/README.md), [Ballé 2018](balle2018/README.md), [variable rate](variable_rate/README.md), and [ELIC](elic/README.md). The hyperprior methods use PyTorch 2.6, torchvision 0.21, and CompressAI 1.2.8. The original M4 experiments used Python 3.11; the repository was checked on Python 3.12. Exact core package versions and optional test/notebook dependencies are documented in the method directories. Datasets, weights, logs and generated results stay in method-local, Git-ignored directories.
 
-## Kodak results
+## Historical Kodak pilots
 
 Mean scores on all 24 Kodak images after an eight-pixel crop on each edge. Bitrates include file headers. JPEG and JPEG2000 settings were selected per image to approximate the corresponding learned file size, using the same color mode.
+
+The historical RGB JPEG2000 rows below used Pillow's default disabled color
+transform (MCT=0). Current evaluation explicitly enables MCT for RGB. Final
+full-image benchmarks use a different protocol and should be reported separately.
 
 | Run | Codec | Actual bpp ↓ | Luma PSNR (dB) ↑ | Luma MS-SSIM ↑ |
 | --- | --- | ---: | ---: | ---: |
@@ -27,6 +31,30 @@ Mean scores on all 24 Kodak images after an eight-pixel crop on each edge. Bitra
 | | JPEG2000 | 0.5442 | 29.61 | 0.9425 |
 
 All three checkpoints trailed their matched-size JPEG and JPEG2000 baselines on both mean luma metrics. Full ELIC gained 0.62 dB over ELIC-sm at 0.031 additional bpp. The Ballé run encodes grayscale, while both ELIC runs encode RGB, so the learned bitrates cover different color information.
+
+## Final baseline and ELIC evaluation
+
+Full-image RGB means on all 24 native Kodak images. Metrics use clamped floating reconstructions; LPIPS uses AlexNet. Rates include complete files. JPEG/JPEG2000 rows below are individually size-matched to the frozen ELIC control; JPEG2000 enables RGB MCT. These scores are separate from the historical cropped-luma pilots above.
+
+| Method | bpp | RGB PSNR (dB) | RGB MS-SSIM | LPIPS |
+| --- | ---: | ---: | ---: | ---: |
+| Ballé 2017 RGB | 1.2189 | 29.82 | 0.9472 | 0.1748 |
+| ELIC control | 0.5706 | 30.68 | 0.9674 | 0.1400 |
+| ELIC no spatial | 0.5621 | 30.43 | 0.9654 | 0.1497 |
+| ELIC lambda 0.0032 | 0.2603 | 28.74 | 0.9374 | 0.2625 |
+| ELIC lambda 0.0075 | 0.4181 | 30.30 | 0.9585 | 0.1797 |
+| ELIC lambda 0.015 | 0.5626 | 31.44 | 0.9698 | 0.1333 |
+| ELIC lambda 0.03 | 0.7406 | 32.48 | 0.9785 | 0.0897 |
+| JPEG matched to control | 0.5720 | 29.70 | 0.9540 | 0.1720 |
+| JPEG2000 matched to control | 0.5702 | 32.59 | 0.9687 | 0.1531 |
+
+The control and no-spatial models receive identical 10,000-update fine-tuning budgets from the same 2,000-update weights. Four separate rate models each adapt the selected control for 5,000 further updates. The RGB Ballé baseline trains from scratch for 10,000 updates; differing architecture budgets prevent an architecture-only comparison. Training uses 4,726 filtered Imagenette images, with validation-based checkpoint selection.
+
+The four-point ELIC curve has **−33.43% PSNR BD-rate versus JPEG** and **+28.43% versus JPEG2000** over 28.74–32.48 dB. These references use shared quality/ratio settings, unlike the individually matched table rows. Integration uses PCHIP log-rate interpolation without extrapolation. These are limited-budget results, not the papers’ VVC-relative comparisons.
+
+On 100 held-out DIV2K validation images resized proportionally to a maximum side of 1,024, the control reaches 29.68 dB at 0.6280 bpp; no-spatial reaches 29.94 dB at 0.6223 bpp. Removing spatial context lowers Kodak PSNR by 0.257 dB but raises DIV2K PSNR by 0.263 dB; LPIPS and MS-SSIM worsen on both sets. This is a dataset-dependent single-lambda ablation, not a universal matched-rate gain or native-2K stress test.
+
+Commands for benchmarking, classical curves, BD-rate analysis, and separate timing are in the [ELIC README](elic/README.md#common-final-evaluation). Datasets, weights, and generated artifacts remain local.
 
 ## MLIC++ results
 
@@ -84,4 +112,4 @@ See the [fixed-rate results](balle2018/README.md#final-fixed-rate-results), [exp
 | Full ELIC | −7.88% PSNR BD-rate and −12.73% MS-SSIM BD-rate versus VVC. [Table 2 and supplementary Table 3](https://openaccess.thecvf.com/content/CVPR2022/html/He_ELIC_Efficient_Learned_Image_Compression_With_Unevenly_Grouped_Space-Channel_Contextual_CVPR_2022_paper.html) | The larger transform improved luma quality at a higher rate after the same 2,000-step training budget and still trailed both matched classical codecs. |
 | MLIC++ | −15.14% PSNR BD-rate versus VTM, computed from the [published Kodak curve](https://github.com/JiangWeibeta/MLIC/tree/4aa9d2a/results/kodak). | The official checkpoints matched the published curve. A 40-epoch DIV2K run at λ = 0.0483 reached 27.21 dB at 0.9234 bpp, 10.1 dB below the official checkpoint. |
 
-Published ELIC BD-rates summarize curves relative to VVC. Each local Ballé and ELIC model provides one measured operating point, which is insufficient for BD-rate. The papers trained on selected ImageNet subsets with different training schedules.
+Published ELIC BD-rates summarize curves relative to VVC. The historical pilots provide one point per model, which is insufficient for BD-rate; the separate final ELIC experiment above supplies four compatible operating points. The papers trained on selected ImageNet subsets with different training schedules.

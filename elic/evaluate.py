@@ -85,7 +85,8 @@ def evaluate(args):
                 'image_mode': 'RGB', 'variant': model.variant, 'aggregate': 'arithmetic mean of per-image scores',
                 'rate': 'whole-file bytes per cropped pixel; payload excludes the header',
                 'quality': 'raw RGB model output, RGB PSNR and JPEG luma PSNR/MS-SSIM',
-                'classical': 'RGB JPEG 4:2:0 and Pillow OpenJPEG; matched by file size'}
+                'classical': 'RGB JPEG 4:2:0 and Pillow OpenJPEG 9/7 with RGB MCT; matched by file size',
+                'jpeg2000_mct': 1}
     (args.output/'protocol.json').write_text(json.dumps(protocol, indent=2), encoding='utf-8')
 
 

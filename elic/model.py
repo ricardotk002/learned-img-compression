@@ -79,7 +79,7 @@ class SliceContext(nn.Module):
 
 
 class ELIC(nn.Module):
-    def __init__(self, width=192, variant='small'):
+    def __init__(self, width=192, variant='small', context_mode='full'):
         super().__init__()
         if width < 2:
             raise ValueError('Transform width must be at least two.')
@@ -87,6 +87,12 @@ class ELIC(nn.Module):
         if variant not in ('small', 'full'):
             raise ValueError(f'Unknown ELIC variant: {variant}')
         self.variant = variant
+        if context_mode not in ('full', 'no_spatial'):
+            raise ValueError(f'Unknown context mode: {context_mode}')
+        self.context_mode = context_mode
+        # Include the ablation in the bitstream fingerprint without changing old checkpoints.
+        if context_mode == 'no_spatial':
+            self.register_buffer('_spatial_context_disabled', torch.tensor(1))
         latent = sum(GROUPS)
         full = variant == 'full'
 
@@ -135,7 +141,8 @@ class ELIC(nn.Module):
             mean, scale = context.parameters_for(shared, None)
             anchors = zeros.clone()
             anchors[..., anchor_mask] = visit(index, anchor_mask, mean[..., anchor_mask], scale[..., anchor_mask])
-            mean, scale = context.parameters_for(shared, anchors)
+            mean, scale = context.parameters_for(
+                shared, anchors if self.context_mode == 'full' else None)
             group = anchors.clone()
             group[..., ~anchor_mask] = visit(index, ~anchor_mask, mean[..., ~anchor_mask], scale[..., ~anchor_mask])
             decoded.append(group)
@@ -178,6 +185,7 @@ class ELICSmall(ELIC):
 
 def load_checkpoint(path):
     checkpoint = torch.load(path, map_location='cpu', weights_only=True)
-    model = ELIC(width=checkpoint['width'], variant=checkpoint.get('variant', 'small'))
+    model = ELIC(width=checkpoint['width'], variant=checkpoint.get('variant', 'small'),
+                 context_mode=checkpoint.get('context_mode', 'full'))
     model.load_state_dict(checkpoint['model'])
     return model.eval(), checkpoint

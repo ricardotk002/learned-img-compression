@@ -3,6 +3,7 @@ import argparse
 import itertools
 import json
 import math
+import hashlib
 from time import perf_counter
 from pathlib import Path
 
@@ -39,6 +40,11 @@ def main():
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--steps', type=int, required=True)
     parser.add_argument('--variant', choices=('small', 'full'), default='small')
+    parser.add_argument('--context-mode', choices=('full', 'no_spatial'), default='full')
+    initial = parser.add_mutually_exclusive_group()
+    initial.add_argument('--init-checkpoint', type=Path, help='Warm start weights with a new optimizer.')
+    initial.add_argument('--resume', type=Path, help='Continue weights, optimizer and update count.')
+    parser.add_argument('--learning-rate', type=float, default=1e-4)
     parser.add_argument('--mixed-steps', type=int, default=0)
     parser.add_argument('--batch-size', type=int, default=1)
     parser.add_argument('--lambda', dest='lmbda', type=float, default=.015)
@@ -49,7 +55,8 @@ def main():
     parser.add_argument('--validate-every', type=int, default=250)
     args = parser.parse_args()
     if (min(args.steps, args.batch_size, args.val_limit, args.validate_every, args.lmbda) <= 0
-            or not math.isfinite(args.lmbda) or not 0 <= args.mixed_steps <= args.steps):
+            or not math.isfinite(args.lmbda) or not 0 <= args.mixed_steps <= args.steps
+            or not math.isfinite(args.learning_rate) or args.learning_rate <= 0):
         parser.error('Require positive finite run settings, with mixed steps within the run.')
     torch.set_num_threads(2)
     torch.manual_seed(args.seed)
@@ -63,19 +70,51 @@ def main():
     device = torch.device(args.device)
     if device.type == 'cuda':
         torch.cuda.reset_peak_memory_stats(device)
-    model = ELIC(variant=args.variant).to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+    saved = torch.load(args.resume or args.init_checkpoint, map_location='cpu', weights_only=True) if (
+        args.resume or args.init_checkpoint) else None
+    if args.resume and (saved.get('variant', 'small') != args.variant
+                        or saved.get('context_mode', 'full') != args.context_mode
+                        or saved['lambda'] != args.lmbda):
+        parser.error('Resume requires the saved variant, context mode and lambda.')
+    if saved and saved.get('variant', 'small') != args.variant:
+        parser.error('Warm start requires the saved architecture variant.')
+    model = ELIC(width=saved['width'] if saved else 192, variant=args.variant,
+                 context_mode=args.context_mode).to(device)
+    if saved:
+        weights = {key: value for key, value in saved['model'].items()
+                   if key != '_spatial_context_disabled'}
+        if args.context_mode == 'no_spatial':
+            weights['_spatial_context_disabled'] = model._spatial_context_disabled
+        model.load_state_dict(weights)
+    optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
+    start_step = saved['step'] if args.resume else 0
+    if args.resume:
+        optimizer.load_state_dict(saved['optimizer'])
+        args.learning_rate = optimizer.param_groups[0]['lr']
+        args.mixed_steps = saved.get('training', {}).get('mixed_steps', args.mixed_steps)
+        if 'torch_rng_state' in saved:
+            torch.set_rng_state(saved['torch_rng_state'])
+        if device.type == 'cuda' and 'cuda_rng_state' in saved:
+            torch.cuda.set_rng_state_all(saved['cuda_rng_state'])
+    if args.steps <= start_step:
+        parser.error('Target steps must exceed the checkpoint update count.')
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    best_loss = float('inf')
+    best_loss = saved.get('best_loss', float('inf')) if args.resume else float('inf')
+    initialization = saved.get('initialization') if args.resume else (
+        {'checkpoint': str(args.init_checkpoint), 'step': saved['step'],
+         'sha256': hashlib.sha256(args.init_checkpoint.read_bytes()).hexdigest()}
+        if args.init_checkpoint else None)
     metrics_path = args.output.with_suffix('.validation.jsonl')
     best_path = args.output.with_name(args.output.stem+'.best'+args.output.suffix)
-    if any(path.exists() for path in (args.output, best_path, metrics_path)):
+    if not args.resume and any(path.exists() for path in (args.output, best_path, metrics_path)):
         parser.error('Choose a new output path for this run.')
     print(json.dumps({'train_images': len(dataset), 'validation_images': len(validation),
                       'target_steps': args.steps, 'device': args.device, 'variant': model.variant,
-                      'parameters': sum(p.numel() for p in model.parameters())}), flush=True)
+                      'parameters': sum(p.numel() for p in model.parameters()),
+                      'context_mode': model.context_mode, 'start_step': start_step,
+                      'init_checkpoint': str(args.init_checkpoint) if args.init_checkpoint else None}), flush=True)
     started = perf_counter()
-    for step in range(1, args.steps+1):
+    for step in range(start_step+1, args.steps+1):
         x = next(batches).to(args.device)
         stage = 'mixed' if step <= args.mixed_steps else 'centered'
         result = model(x, stage)
@@ -97,7 +136,15 @@ def main():
             print(json.dumps(progress), flush=True)
         if step == args.steps or step % args.validate_every == 0:
             checkpoint = {'width': model.width, 'variant': model.variant, 'model': model.state_dict(), 'step': step,
-                          'optimizer': optimizer.state_dict(), 'lambda': args.lmbda}
+                          'optimizer': optimizer.state_dict(), 'lambda': args.lmbda,
+                          'context_mode': model.context_mode, 'best_loss': best_loss,
+                          'initialization': initialization,
+                          'torch_rng_state': torch.get_rng_state(),
+                          'training': vars(args) | {'output': str(args.output),
+                              'init_checkpoint': str(args.init_checkpoint) if args.init_checkpoint else None,
+                              'resume': str(args.resume) if args.resume else None}}
+            if device.type == 'cuda':
+                checkpoint['cuda_rng_state'] = torch.cuda.get_rng_state_all()
             if validation:
                 metrics = validate(model, validation, args.device, args.lmbda)
                 report = json.dumps({'step': step, 'validation': metrics})
@@ -106,6 +153,7 @@ def main():
                     stream.write(report+'\n')
                 if metrics['loss'] < best_loss:
                     best_loss = metrics['loss']
+                    checkpoint['best_loss'] = best_loss
                     save_checkpoint(checkpoint, best_path)
             save_checkpoint(checkpoint, args.output)
     print(json.dumps({'status': 'completed', 'step': args.steps}), flush=True)

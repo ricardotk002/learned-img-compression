@@ -129,6 +129,7 @@ def main():
             density_optimizer = torch.optim.SGD(model.density.parameters(), lr=args.density_lr)
             print(json.dumps({'step': step, 'spline_radius_expanded': model.density.radius}), flush=True)
         loss, rate, distortion = objective(output, x, args.lmbda)
+        # Paper Eq. 17 uses negative expected likelihood for the separate spline update.
         density_loss = -model.density(output['y_hat'].detach()).mean((0, 2, 3)).sum()
         if not torch.isfinite(loss + density_loss):
             raise FloatingPointError('Non-finite training objective.')

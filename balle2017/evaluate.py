@@ -18,7 +18,8 @@ def classical_encode(image, method, setting):
         image.save(buffer, format='JPEG', quality=int(setting), subsampling=2)
     else:
         image.save(buffer, format='JPEG2000', irreversible=True,
-                   quality_mode='rates', quality_layers=[float(setting)])
+                   quality_mode='rates', quality_layers=[float(setting)],
+                   mct=int(image.mode == 'RGB'))
     return buffer.getvalue()
 
 
@@ -157,7 +158,8 @@ def main():
         'color': 'full-range JPEG YCbCr, no offset needed for squared differences',
         'ms_ssim': 'pytorch-msssim, luma, data_range=1; historical numerical parity unverified',
         'aggregation': 'arithmetic mean of per-image metrics; fixed lambda/quality for curves; per-image settings for matched comparisons',
-        'classical_input': 'same crop/mode, rounded to 8-bit grayscale for JPEG/JPEG2000; error measured against original float luma',
+        'classical_input': 'same crop/color mode, rounded to 8-bit; error measured against original floating reference',
+        'jpeg2000_mct': int(image_channels == 3),
         'matched_rate': 'per-image search for closest realizable classical file bytes; actual rate mismatch reported; no metric interpolation',
         'rate': 'actual_bpp includes full custom container; payload_bpp excludes header',
         'warning': 'Reference arithmetic engine is not original CABAC'}, indent=2), encoding='utf-8')

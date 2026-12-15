@@ -10,6 +10,20 @@ python -m pip install -r requirements.txt
 
 Training and evaluation commands are available for [Ballé 2017](balle2017/README.md), [Ballé 2018](balle2018/README.md), [variable rate](variable_rate/README.md), and [ELIC](elic/README.md). The hyperprior methods use PyTorch 2.6, torchvision 0.21, and CompressAI 1.2.8. The original M4 experiments used Python 3.11; the repository was checked on Python 3.12. Exact core package versions and optional test/notebook dependencies are documented in the method directories. Datasets, weights, logs and generated results stay in method-local, Git-ignored directories.
 
+## Unified Kodak and Tecnick benchmark
+
+The [unified benchmark](benchmarks/README.md) compares 31 learned checkpoints,
+JPEG and JPEG2000 on 124 native-resolution images. At equal PSNR, pretrained
+MLIC++ used **46.37% fewer bits on Kodak** and **51.26% fewer on Tecnick**
+than JPEG2000.
+
+After [preparing the datasets and checkpoint bundles](benchmarks/README.md#inputs-and-setup),
+run all evaluations, comparisons and plots from the repository root:
+
+```sh
+python -u -m benchmarks.evaluate --resume --output benchmarks/.cache/reproduction
+```
+
 ## Historical Kodak pilots
 
 Mean scores on all 24 Kodak images after an eight-pixel crop on each edge. Bitrates include file headers. JPEG and JPEG2000 settings were selected per image to approximate the corresponding learned file size, using the same color mode.

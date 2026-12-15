@@ -23,3 +23,13 @@ variable_rate/results/
 .ipynb_checkpoints/
 *.lic
 .DS_Store
+benchmarks/pranjal/
+benchmarks/richard/
+benchmarks/ricardo/
+benchmarks/reconstructions/
+benchmarks/bitstreams/
+benchmarks/**/*.pth.tar
+benchmarks/**/*.part
+benchmarks/results/
+benchmarks/figures/*
+!benchmarks/figures/generalization.png
